@@ -150,8 +150,8 @@ export default function App() {
   </SafeAreaView>;
 }
 
-function Pad({label,onPress,muted=false}:{label:string;onPress:()=>void;muted?:boolean}){return <Pressable onPress={onPress} style={({pressed})=>[styles.pad,{opacity:pressed?.55:1,backgroundColor:muted?"#263640":"#365064"}]}><Text style={styles.padText}>{label}</Text></Pressable>}
-function Action({label,onPress,primary=false,disabled=false}:{label:string;onPress:()=>void;primary?:boolean;disabled?:boolean}){return <Pressable disabled={disabled} onPress={onPress} style={[styles.action,{backgroundColor:primary?"#e56d3e":"#263b4b",opacity:disabled?.4:1}]}><Text style={styles.actionText}>{label}</Text></Pressable>}
+function Pad({label,onPress,muted=false}:{label:string;onPress:()=>void;muted?:boolean}){return <Pressable onPress={onPress} style={({pressed})=>[styles.pad,{opacity: pressed ? 0.55 : 1,backgroundColor:muted?"#263640":"#365064"}]}><Text style={styles.padText}>{label}</Text></Pressable>}
+function Action({label,onPress,primary=false,disabled=false}:{label:string;onPress:()=>void;primary?:boolean;disabled?:boolean}){return <Pressable disabled={disabled} onPress={onPress} style={[styles.action,{backgroundColor:primary?"#e56d3e":"#263b4b",opacity: disabled ? 0.4 : 1}]}><Text style={styles.actionText}>{label}</Text></Pressable>}
 
 const styles=StyleSheet.create({
  safe:{flex:1,backgroundColor:"#101a23",paddingHorizontal:14,paddingTop:8},
