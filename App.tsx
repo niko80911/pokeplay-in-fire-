@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Alert, Pressable, SafeAreaView, ScrollView, StatusBar, StyleSheet,
   Text, View, useWindowDimensions
@@ -7,7 +7,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 
 type Creature = { id:number; name:string; emoji:string; level:number; hp:number; maxHp:number; xp:number; type:string; power:number };
 type Battle = { wild:Creature; log:string; turn:number };
-type Save = { x:number; y:number; party:Creature[]; potions:number; balls:number; seen:number[]; caught:number[]; wins:number };
+type Save = { x:number; y:number; party:Creature[]; box:Creature[]; potions:number; balls:number; seen:number[]; caught:number[]; wins:number };
 
 const SPECIES: Creature[] = [
   {id:1,name:"Bulbasaur",emoji:"🌱",level:3,hp:20,maxHp:20,xp:0,type:"PLANTA",power:5},
@@ -33,7 +33,7 @@ const MAP = [
 "#############"
 ];
 const clone = (c:Creature):Creature => ({...c});
-const initial:Save = {x:2,y:2,party:[clone(SPECIES[1])],potions:3,balls:4,seen:[4],caught:[4],wins:0};
+const initial:Save = {x:2,y:2,party:[clone(SPECIES[1])],box:[],potions:3,balls:4,seen:[4],caught:[4],wins:0};
 
 export default function App() {
   const { width } = useWindowDimensions();
@@ -42,12 +42,13 @@ export default function App() {
   const [tab,setTab] = useState<"MAP"|"TEAM"|"DEX"|"BAG">("MAP");
   const [message,setMessage] = useState("¡Bienvenido a la Ruta Brasa! Explora la hierba alta.");
   const [loaded,setLoaded] = useState(false);
+  const actionLock = useRef(false);
   const cell = Math.min(31, Math.floor((width-38)/13));
   const lead = save.party[0];
 
   useEffect(() => {
     AsyncStorage.getItem("pif-save-v1").then(raw => {
-      if (raw) { try { setSave(JSON.parse(raw) as Save); } catch {} }
+      if (raw) { try { const parsed = JSON.parse(raw) as Partial<Save>; setSave({...initial,...parsed,box:parsed.box??[]}); } catch { setSave(initial); } }
       setLoaded(true);
     }).catch(()=>setLoaded(true));
   }, []);
@@ -69,64 +70,80 @@ export default function App() {
     const nx=Math.max(1,Math.min(11,save.x+dx)), ny=Math.max(1,Math.min(10,save.y+dy));
     if (MAP[ny]?.[nx]==="#" ) { setMessage("Un obstáculo bloquea el camino."); return; }
     setSave(s=>({...s,x:nx,y:ny}));
-    if (MAP[ny]?.[nx]==="g" && Math.random()<0.27) startBattle();
-    else if (nx===6 && ny===1) setMessage("Pueblo Cendra: recupera fuerzas en el Centro Pokémon (próximamente).");
+    if (nx===6 && ny===1) {
+      setSave(s=>({...s,party:s.party.map(c=>({...c,hp:c.maxHp}))}));
+      setMessage("Centro Pokémon: ¡tu equipo está completamente recuperado!");
+    } else if (MAP[ny]?.[nx]==="g" && Math.random()<0.27) startBattle();
     else setMessage("La brisa mueve la hierba. Sigue explorando.");
   };
   const finishWin = (wild:Creature) => {
     const xp=wild.level*8;
-    patchLead(c=>{
+    setSave(s=>({...s,wins:s.wins+1,party:s.party.map((c,i)=>{
+      if(i!==0)return c;
       let next={...c,xp:c.xp+xp};
-      if(next.xp>=next.level*12){next={...next,level:next.level+1,xp:next.xp-next.level*12,maxHp:next.maxHp+4,hp:Math.min(next.maxHp+4,next.hp+8),power:next.power+1};}
+      while(next.xp>=next.level*12){next.xp-=next.level*12;next.level+=1;next.maxHp+=4;next.hp=Math.min(next.maxHp,next.hp+8);next.power+=1;}
       return next;
-    });
-    setSave(s=>({...s,wins:s.wins+1}));
+    })}));
     setBattle(null); setMessage(`¡Victoria! ${lead.name} ganó ${xp} EXP.`);
+    actionLock.current=false;
   };
-  const enemyTurn = (current:Battle, playerHp:number, log:string) => {
-    const damage=Math.max(1,current.wild.power-Math.floor(lead.level/3));
+  const enemyTurn = (current:Battle, playerHp:number, previousLog:string) => {
+    const active=save.party[0];
+    if(!active){setBattle(null);actionLock.current=false;return;}
+    const damage=Math.max(1,current.wild.power-Math.floor(active.level/3));
     const hp=Math.max(0,playerHp-damage);
-    patchLead(c=>({...c,hp}));
-    if(hp===0){setBattle(null);setMessage(`${lead.name} se debilitó. El equipo te llevó al Centro Pokémon.`);setSave(s=>({...s,party:s.party.map((c,i)=>i===0?{...c,hp:Math.max(1,Math.floor(c.maxHp/2))}:c)}));}
-    else setBattle({...current,turn:current.turn+1,log:`${log} ${current.wild.name} contraatacó: -${damage} PS.`});
+    setSave(s=>({...s,party:s.party.map((c,i)=>i===0?{...c,hp}:c)}));
+    if(hp===0){
+      setBattle(null);
+      setMessage(`${active.name} se debilitó. El Centro Pokémon recuperó a tu equipo.`);
+      setSave(s=>({...s,party:s.party.map(c=>({...c,hp:Math.max(1,Math.floor(c.maxHp/2))}))}));
+    } else {
+      setBattle({...current,turn:current.turn+1,log:`${previousLog} ${current.wild.name} contraatacó: -${damage} PS.`});
+    }
+    actionLock.current=false;
   };
   const attack = () => {
-    if(!battle||!lead)return;
-    const damage= Math.max(2,lead.power+(lead.level>=5?3:0)+Math.floor(Math.random()*4));
+    if(!battle||!lead||actionLock.current)return;
+    actionLock.current=true;
+    const damage=Math.max(2,lead.power+(lead.level>=5?3:0)+Math.floor(Math.random()*4));
     const hp=Math.max(0,battle.wild.hp-damage);
     if(hp===0){finishWin(battle.wild);return;}
     const next={...battle,wild:{...battle.wild,hp},log:`${lead.name} usó Placaje. ¡${damage} de daño!`};
-    setBattle(next);
-    setTimeout(()=>enemyTurn(next,lead.hp,next.log),280);
+    enemyTurn(next,lead.hp,next.log);
   };
   const potion = () => {
-    if(!battle||save.potions<1||lead.hp===lead.maxHp)return;
-    setSave(s=>({...s,potions:s.potions-1}));
-    patchLead(c=>({...c,hp:Math.min(c.maxHp,c.hp+18)}));
-    setBattle({...battle,log:"Usaste una Poción. ¡Recuperaste PS!"});
-    setMessage("La poción hizo efecto.");
+    if(!battle||!lead||save.potions<1||lead.hp===lead.maxHp||actionLock.current)return;
+    actionLock.current=true;
+    const healed=Math.min(lead.maxHp,lead.hp+18);
+    setSave(s=>({...s,potions:s.potions-1,party:s.party.map((c,i)=>i===0?{...c,hp:healed}:c)}));
+    enemyTurn(battle,healed,"Usaste una Poción. ¡Recuperaste PS!");
   };
   const capture = () => {
-    if(!battle||save.balls<1)return;
-    setSave(s=>({...s,balls:s.balls-1}));
+    if(!battle||!lead||save.balls<1||actionLock.current)return;
+    actionLock.current=true;
     const chance=0.28+(1-battle.wild.hp/battle.wild.maxHp)*0.62;
+    setSave(s=>({...s,balls:Math.max(0,s.balls-1)}));
     if(Math.random()<chance){
       const caught={...battle.wild,hp:battle.wild.maxHp};
-      setSave(s=>({...s,party:s.party.length<6?[...s.party,caught]:s.party,wins:s.wins+1,caught:s.caught.includes(caught.id)?s.caught:[...s.caught,caught.id]}));
-      setMessage(`¡${caught.name} fue capturado!${save.party.length>=6?" Tu equipo está lleno; se registró en la Pokédex.":""}`);
+      setSave(s=>({...s,party:s.party.length<6?[...s.party,caught]:s.party,box:s.party.length<6?s.box:[...s.box,caught],caught:s.caught.includes(caught.id)?s.caught:[...s.caught,caught.id]}));
+      setMessage(`¡${caught.name} fue capturado!${save.party.length>=6?" Fue enviado a la caja del PC.":""}`);
       setBattle(null);
+      actionLock.current=false;
     } else {
-      const next={...battle,log:"¡La Poké Ball se movió... y se escapó!"};
-      setBattle(next); setTimeout(()=>enemyTurn(next,lead.hp,next.log),300);
+      enemyTurn(battle,lead.hp,"¡La Poké Ball se abrió! El Pokémon escapó.");
     }
   };
-  const run = () => {setBattle(null);setMessage("Escapaste del combate. ¡A seguir explorando!");};
+  const run = () => {
+    if(actionLock.current)return;
+    actionLock.current=true; setBattle(null); setMessage("Escapaste del combate. ¡A seguir explorando!");
+    actionLock.current=false;
+  };
   const reset = () => Alert.alert("Nueva partida","¿Borrar el progreso y empezar de nuevo?",[{text:"Cancelar",style:"cancel"},{text:"Borrar",style:"destructive",onPress:()=>{setSave(initial);setBattle(null);setMessage("Una nueva aventura comienza.");}}]);
   const tileColor=(t:string)=>t==="#"?"#263b36":t==="g"?"#3b794d":"#9acb78";
 
   return <SafeAreaView style={styles.safe}>
     <StatusBar barStyle="light-content" backgroundColor="#101a23"/>
-    <View style={styles.top}><View><Text style={styles.logo}>POKÉPLAY <Text style={styles.fire}>IN FIRE</Text></Text><Text style={styles.sub}>REGIÓN DE KANTO · DEMO 0.1</Text></View><View style={styles.badge}><Text style={styles.badgeText}>RUTA 01</Text></View></View>
+    <View style={styles.top}><View><Text style={styles.logo}>POKÉPLAY <Text style={styles.fire}>IN FIRE</Text></Text><Text style={styles.sub}>REGIÓN DE KANTO · DEMO 0.2</Text></View><View style={styles.badge}><Text style={styles.badgeText}>RUTA 01</Text></View></View>
     <View style={styles.hud}><Text style={styles.hudText}>🧢 ENTRENADOR</Text><Text style={styles.hudText}>🏅 {save.wins} victorias</Text><Text style={styles.hudText}>💰 {250+save.wins*35}₽</Text></View>
     {battle ? <View style={styles.battle}>
       <View style={styles.battleSky}><Text style={styles.encounter}>¡ENCUENTRO SALVAJE!</Text><Text style={styles.wildSprite}>{battle.wild.emoji}</Text><Text style={styles.creatureName}>{battle.wild.name} <Text style={styles.level}>Nv. {battle.wild.level}</Text></Text><View style={styles.hpTrack}><View style={[styles.hpFill,{width:`${100*battle.wild.hp/battle.wild.maxHp}%`,backgroundColor:"#79d66c"}]}/></View><Text style={styles.hpLabel}>PS {battle.wild.hp}/{battle.wild.maxHp}</Text></View>
@@ -144,7 +161,7 @@ export default function App() {
     </View>}
     <View style={styles.bottomNav}>{(["MAP","TEAM","DEX","BAG"] as const).map((v)=><Pressable key={v} onPress={()=>setTab(v)} style={[styles.navItem,tab===v&&styles.navActive]}><Text style={[styles.navText,tab===v&&styles.navTextActive]}>{v==="MAP"?"🗺":v==="TEAM"?"👥":v==="DEX"?"📕":"🎒"} {v==="MAP"?"MAPA":v==="TEAM"?"EQUIPO":v==="DEX"?"POKÉDEX":"MOCHILA"}</Text></Pressable>)}</View>
     {tab!=="MAP"&&!battle&&<View style={styles.overlay}><View style={styles.sheet}><View style={styles.sheetHead}><Text style={styles.sheetTitle}>{tab==="TEAM"?"TU EQUIPO":tab==="DEX"?"POKÉDEX":"MOCHILA"}</Text><Pressable onPress={()=>setTab("MAP")}><Text style={styles.close}>✕</Text></Pressable></View>
-      <ScrollView style={{maxHeight:260}}>{tab==="TEAM"?save.party.map((c,i)=><View key={c.id+"-"+i} style={styles.listRow}><Text style={styles.listEmoji}>{c.emoji}</Text><View style={{flex:1}}><Text style={styles.listName}>{c.name} · Nv. {c.level}</Text><Text style={styles.listSub}>{c.type} · PS {c.hp}/{c.maxHp} · {c.xp} EXP</Text></View></View>):tab==="DEX"?SPECIES.map(c=><View key={c.id} style={styles.listRow}><Text style={styles.listEmoji}>{save.seen.includes(c.id)?c.emoji:"❔"}</Text><View style={{flex:1}}><Text style={styles.listName}>{save.seen.includes(c.id)?c.name:"Pokémon desconocido"}</Text><Text style={styles.listSub}>N.º {String(c.id).padStart(3,"0")} · {save.caught.includes(c.id)?"CAPTURADO":save.seen.includes(c.id)?"VISTO":"NO REGISTRADO"}</Text></View></View>):<><View style={styles.listRow}><Text style={styles.listEmoji}>🧪</Text><View style={{flex:1}}><Text style={styles.listName}>Pociones × {save.potions}</Text><Text style={styles.listSub}>Recuperan 18 PS durante un combate.</Text></View></View><View style={styles.listRow}><Text style={styles.listEmoji}>🔴</Text><View style={{flex:1}}><Text style={styles.listName}>Poké Balls × {save.balls}</Text><Text style={styles.listSub}>Captura Pokémon salvajes debilitados.</Text></View></View><Pressable style={styles.reset} onPress={reset}><Text style={styles.resetText}>REINICIAR PARTIDA</Text></Pressable></>}</ScrollView>
+      <ScrollView style={{maxHeight:260}}>{tab==="TEAM"?save.party.map((c,i)=><Pressable onPress={()=>{if(c.hp>0){setSave(s=>({...s,party:[c,...s.party.filter((_,j)=>j!==i)]}));setMessage(c.name+" ahora lidera el equipo.");}}} key={c.id+"-"+i} style={styles.listRow}><Text style={styles.listEmoji}>{c.emoji}</Text><View style={{flex:1}}><Text style={styles.listName}>{c.name} · Nv. {c.level}</Text><Text style={styles.listSub}>{c.type} · PS {c.hp}/{c.maxHp} · {c.xp} EXP</Text></View></Pressable>):tab==="DEX"?SPECIES.map(c=><View key={c.id} style={styles.listRow}><Text style={styles.listEmoji}>{save.seen.includes(c.id)?c.emoji:"❔"}</Text><View style={{flex:1}}><Text style={styles.listName}>{save.seen.includes(c.id)?c.name:"Pokémon desconocido"}</Text><Text style={styles.listSub}>N.º {String(c.id).padStart(3,"0")} · {save.caught.includes(c.id)?"CAPTURADO":save.seen.includes(c.id)?"VISTO":"NO REGISTRADO"}</Text></View></View>):<><View style={styles.listRow}><Text style={styles.listEmoji}>🧪</Text><View style={{flex:1}}><Text style={styles.listName}>Pociones × {save.potions}</Text><Text style={styles.listSub}>Recuperan 18 PS durante un combate.</Text></View></View><View style={styles.listRow}><Text style={styles.listEmoji}>🔴</Text><View style={{flex:1}}><Text style={styles.listName}>Poké Balls × {save.balls}</Text><Text style={styles.listSub}>Captura Pokémon salvajes debilitados.</Text></View></View><Pressable style={styles.reset} onPress={reset}><Text style={styles.resetText}>REINICIAR PARTIDA</Text></Pressable></>}</ScrollView>
     </View></View>}
     <Text style={styles.footer}>{loaded?"GUARDADO AUTOMÁTICO ACTIVADO":"CARGANDO PARTIDA…"} · FAN GAME NO OFICIAL</Text>
   </SafeAreaView>;
