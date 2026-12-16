@@ -142,7 +142,7 @@ export default function App() {
   const tileColor=(t:string)=>t==="#"?"#263b36":t==="g"?"#3b794d":"#9acb78";
 
   return <SafeAreaView style={styles.safe}>
-    <StatusBar barStyle="light-content" backgroundColor="#101a23"/>
+    <StatusBar barStyle="light-content"/>
     <View style={styles.top}><View><Text style={styles.logo}>POKÉPLAY <Text style={styles.fire}>IN FIRE</Text></Text><Text style={styles.sub}>REGIÓN DE KANTO · DEMO 0.2</Text></View><View style={styles.badge}><Text style={styles.badgeText}>RUTA 01</Text></View></View>
     <View style={styles.hud}><Text style={styles.hudText}>🧢 ENTRENADOR</Text><Text style={styles.hudText}>🏅 {save.wins} victorias</Text><Text style={styles.hudText}>💰 {250+save.wins*35}₽</Text></View>
     {battle ? <View style={styles.battle}>
