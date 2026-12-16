@@ -16,7 +16,30 @@ const SPECIES: Creature[] = [
   {id:16,name:"Pidgey",emoji:"🐦",level:2,hp:16,maxHp:16,xp:0,type:"VOLADOR",power:4},
   {id:10,name:"Caterpie",emoji:"🐛",level:2,hp:14,maxHp:14,xp:0,type:"BICHO",power:3},
   {id:25,name:"Pikachu",emoji:"⚡",level:4,hp:19,maxHp:19,xp:7,type:"ELÉCTRICO",power:7},
-  {id:19,name:"Rattata",emoji:"🐭",level:3,hp:17,maxHp:17,xp:0,type:"NORMAL",power:5}
+  {id:19,name:"Rattata",emoji:"🐭",level:3,hp:17,maxHp:17,xp:0,type:"NORMAL",power:5},
+  {id:21,name:"Spearow",emoji:"🐦",level:3,hp:17,maxHp:17,xp:0,type:"VOLADOR",power:5},
+  {id:23,name:"Ekans",emoji:"🐍",level:3,hp:18,maxHp:18,xp:0,type:"VENENO",power:5},
+  {id:27,name:"Sandshrew",emoji:"🦔",level:3,hp:21,maxHp:21,xp:0,type:"TIERRA",power:5},
+  {id:29,name:"Nidoran♀",emoji:"🐰",level:3,hp:18,maxHp:18,xp:0,type:"VENENO",power:5},
+  {id:32,name:"Nidoran♂",emoji:"🐰",level:3,hp:18,maxHp:18,xp:0,type:"VENENO",power:5},
+  {id:37,name:"Vulpix",emoji:"🦊",level:4,hp:20,maxHp:20,xp:0,type:"FUEGO",power:6},
+  {id:39,name:"Jigglypuff",emoji:"🎤",level:3,hp:23,maxHp:23,xp:0,type:"NORMAL",power:4},
+  {id:41,name:"Zubat",emoji:"🦇",level:3,hp:17,maxHp:17,xp:0,type:"VENENO",power:5},
+  {id:43,name:"Oddish",emoji:"🌼",level:3,hp:19,maxHp:19,xp:0,type:"PLANTA",power:5},
+  {id:46,name:"Paras",emoji:"🍄",level:3,hp:20,maxHp:20,xp:0,type:"BICHO",power:5},
+  {id:48,name:"Venonat",emoji:"🪲",level:3,hp:20,maxHp:20,xp:0,type:"BICHO",power:5},
+  {id:50,name:"Diglett",emoji:"🕳️",level:4,hp:15,maxHp:15,xp:0,type:"TIERRA",power:7},
+  {id:52,name:"Meowth",emoji:"🐱",level:3,hp:18,maxHp:18,xp:0,type:"NORMAL",power:5},
+  {id:54,name:"Psyduck",emoji:"🦆",level:4,hp:22,maxHp:22,xp:0,type:"AGUA",power:6},
+  {id:56,name:"Mankey",emoji:"🐒",level:4,hp:20,maxHp:20,xp:0,type:"LUCHA",power:7},
+  {id:58,name:"Growlithe",emoji:"🐕",level:4,hp:22,maxHp:22,xp:0,type:"FUEGO",power:7},
+  {id:60,name:"Poliwag",emoji:"🐸",level:3,hp:19,maxHp:19,xp:0,type:"AGUA",power:5},
+  {id:63,name:"Abra",emoji:"🦊",level:4,hp:15,maxHp:15,xp:0,type:"PSÍQUICO",power:8},
+  {id:66,name:"Machop",emoji:"💪",level:4,hp:23,maxHp:23,xp:0,type:"LUCHA",power:7},
+  {id:69,name:"Bellsprout",emoji:"🌿",level:3,hp:18,maxHp:18,xp:0,type:"PLANTA",power:5},
+  {id:72,name:"Tentacool",emoji:"🪼",level:4,hp:20,maxHp:20,xp:0,type:"AGUA",power:6},
+  {id:74,name:"Geodude",emoji:"🪨",level:4,hp:24,maxHp:24,xp:0,type:"ROCA",power:7},
+  {id:77,name:"Ponyta",emoji:"🐎",level:5,hp:24,maxHp:24,xp:0,type:"FUEGO",power:8}
 ];
 const MAP = [
 "#############",
@@ -58,8 +81,8 @@ export default function App() {
 
   const patchLead = (fn:(c:Creature)=>Creature) => setSave(s=>({...s,party:s.party.map((c,i)=>i===0?fn(c):c)}));
   const startBattle = () => {
-    const pool = [SPECIES[3],SPECIES[4],SPECIES[6],SPECIES[5]];
-    const base = clone(pool[Math.floor(Math.random()*pool.length)]);
+    const pool = SPECIES.filter(c => !save.party.some(p => p.id === c.id));
+    const base = clone(pool[Math.floor(Math.random()*pool.length)] ?? SPECIES[3]);
     const level = 2 + Math.floor(Math.random()*3);
     const wild = {...base,level,maxHp:base.maxHp+level*2,hp:base.maxHp+level*2,power:base.power+Math.floor(level/2)};
     setSave(s=>({...s,seen:s.seen.includes(wild.id)?s.seen:[...s.seen,wild.id]}));
