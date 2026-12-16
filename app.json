@@ -9,9 +9,9 @@
     "android": {
       "package": "com.niko80911.pokeplayinfire",
       "versionCode": 1,
-      "adaptiveIcon": { "backgroundColor": "#101b25" }
-    },
-    "plugins": ["@react-native-async-storage/async-storage"],
-    "extra": { "eas": { "projectId": "REPLACE_WITH_EAS_PROJECT_ID" } }
+      "adaptiveIcon": {
+        "backgroundColor": "#101b25"
+      }
+    }
   }
 }
