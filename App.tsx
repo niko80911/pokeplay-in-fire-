@@ -1,0 +1,173 @@
+import React, { useEffect, useMemo, useState } from "react";
+import {
+  Alert, Pressable, SafeAreaView, ScrollView, StatusBar, StyleSheet,
+  Text, View, useWindowDimensions
+} from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+
+type Creature = { id:number; name:string; emoji:string; level:number; hp:number; maxHp:number; xp:number; type:string; power:number };
+type Battle = { wild:Creature; log:string; turn:number };
+type Save = { x:number; y:number; party:Creature[]; potions:number; balls:number; seen:number[]; caught:number[]; wins:number };
+
+const SPECIES: Creature[] = [
+  {id:1,name:"Bulbasaur",emoji:"🌱",level:3,hp:20,maxHp:20,xp:0,type:"PLANTA",power:5},
+  {id:4,name:"Charmander",emoji:"🔥",level:3,hp:19,maxHp:19,xp:0,type:"FUEGO",power:6},
+  {id:7,name:"Squirtle",emoji:"💧",level:3,hp:22,maxHp:22,xp:0,type:"AGUA",power:5},
+  {id:16,name:"Pidgey",emoji:"🐦",level:2,hp:16,maxHp:16,xp:0,type:"VOLADOR",power:4},
+  {id:10,name:"Caterpie",emoji:"🐛",level:2,hp:14,maxHp:14,xp:0,type:"BICHO",power:3},
+  {id:25,name:"Pikachu",emoji:"⚡",level:4,hp:19,maxHp:19,xp:7,type:"ELÉCTRICO",power:7},
+  {id:19,name:"Rattata",emoji:"🐭",level:3,hp:17,maxHp:17,xp:0,type:"NORMAL",power:5}
+];
+const MAP = [
+"#############",
+"#....g...g..#",
+"#..##....g..#",
+"#..##..###..#",
+"#.....g.....#",
+"#.g.....g...#",
+"#.....##....#",
+"#..g..##..g.#",
+"#.....g.....#",
+"#..###...g..#",
+"#...........#",
+"#############"
+];
+const clone = (c:Creature):Creature => ({...c});
+const initial:Save = {x:2,y:2,party:[clone(SPECIES[1])],potions:3,balls:4,seen:[4],caught:[4],wins:0};
+
+export default function App() {
+  const { width } = useWindowDimensions();
+  const [save,setSave] = useState<Save>(initial);
+  const [battle,setBattle] = useState<Battle|null>(null);
+  const [tab,setTab] = useState<"MAP"|"TEAM"|"DEX"|"BAG">("MAP");
+  const [message,setMessage] = useState("¡Bienvenido a la Ruta Brasa! Explora la hierba alta.");
+  const [loaded,setLoaded] = useState(false);
+  const cell = Math.min(31, Math.floor((width-38)/13));
+  const lead = save.party[0];
+
+  useEffect(() => {
+    AsyncStorage.getItem("pif-save-v1").then(raw => {
+      if (raw) { try { setSave(JSON.parse(raw) as Save); } catch {} }
+      setLoaded(true);
+    }).catch(()=>setLoaded(true));
+  }, []);
+  useEffect(() => {
+    if (loaded) AsyncStorage.setItem("pif-save-v1",JSON.stringify(save)).catch(()=>{});
+  },[save,loaded]);
+
+  const patchLead = (fn:(c:Creature)=>Creature) => setSave(s=>({...s,party:s.party.map((c,i)=>i===0?fn(c):c)}));
+  const startBattle = () => {
+    const pool = [SPECIES[3],SPECIES[4],SPECIES[6],SPECIES[5]];
+    const base = clone(pool[Math.floor(Math.random()*pool.length)]);
+    const level = 2 + Math.floor(Math.random()*3);
+    const wild = {...base,level,maxHp:base.maxHp+level*2,hp:base.maxHp+level*2,power:base.power+Math.floor(level/2)};
+    setSave(s=>({...s,seen:s.seen.includes(wild.id)?s.seen:[...s.seen,wild.id]}));
+    setBattle({wild,log:`¡Un ${wild.name} salvaje apareció!`,turn:0});
+  };
+  const move = (dx:number,dy:number) => {
+    if (battle) return;
+    const nx=Math.max(1,Math.min(11,save.x+dx)), ny=Math.max(1,Math.min(10,save.y+dy));
+    if (MAP[ny]?.[nx]==="#" ) { setMessage("Un obstáculo bloquea el camino."); return; }
+    setSave(s=>({...s,x:nx,y:ny}));
+    if (MAP[ny]?.[nx]==="g" && Math.random()<0.27) startBattle();
+    else if (nx===6 && ny===1) setMessage("Pueblo Cendra: recupera fuerzas en el Centro Pokémon (próximamente).");
+    else setMessage("La brisa mueve la hierba. Sigue explorando.");
+  };
+  const finishWin = (wild:Creature) => {
+    const xp=wild.level*8;
+    patchLead(c=>{
+      let next={...c,xp:c.xp+xp};
+      if(next.xp>=next.level*12){next={...next,level:next.level+1,xp:next.xp-next.level*12,maxHp:next.maxHp+4,hp:Math.min(next.maxHp+4,next.hp+8),power:next.power+1};}
+      return next;
+    });
+    setSave(s=>({...s,wins:s.wins+1}));
+    setBattle(null); setMessage(`¡Victoria! ${lead.name} ganó ${xp} EXP.`);
+  };
+  const enemyTurn = (current:Battle, playerHp:number, log:string) => {
+    const damage=Math.max(1,current.wild.power-Math.floor(lead.level/3));
+    const hp=Math.max(0,playerHp-damage);
+    patchLead(c=>({...c,hp}));
+    if(hp===0){setBattle(null);setMessage(`${lead.name} se debilitó. El equipo te llevó al Centro Pokémon.`);setSave(s=>({...s,party:s.party.map((c,i)=>i===0?{...c,hp:Math.max(1,Math.floor(c.maxHp/2))}:c)}));}
+    else setBattle({...current,turn:current.turn+1,log:`${log} ${current.wild.name} contraatacó: -${damage} PS.`});
+  };
+  const attack = () => {
+    if(!battle||!lead)return;
+    const damage= Math.max(2,lead.power+(lead.level>=5?3:0)+Math.floor(Math.random()*4));
+    const hp=Math.max(0,battle.wild.hp-damage);
+    if(hp===0){finishWin(battle.wild);return;}
+    const next={...battle,wild:{...battle.wild,hp},log:`${lead.name} usó Placaje. ¡${damage} de daño!`};
+    setBattle(next);
+    setTimeout(()=>enemyTurn(next,lead.hp,next.log),280);
+  };
+  const potion = () => {
+    if(!battle||save.potions<1||lead.hp===lead.maxHp)return;
+    setSave(s=>({...s,potions:s.potions-1}));
+    patchLead(c=>({...c,hp:Math.min(c.maxHp,c.hp+18)}));
+    setBattle({...battle,log:"Usaste una Poción. ¡Recuperaste PS!"});
+    setMessage("La poción hizo efecto.");
+  };
+  const capture = () => {
+    if(!battle||save.balls<1)return;
+    setSave(s=>({...s,balls:s.balls-1}));
+    const chance=0.28+(1-battle.wild.hp/battle.wild.maxHp)*0.62;
+    if(Math.random()<chance){
+      const caught={...battle.wild,hp:battle.wild.maxHp};
+      setSave(s=>({...s,party:s.party.length<6?[...s.party,caught]:s.party,wins:s.wins+1,caught:s.caught.includes(caught.id)?s.caught:[...s.caught,caught.id]}));
+      setMessage(`¡${caught.name} fue capturado!${save.party.length>=6?" Tu equipo está lleno; se registró en la Pokédex.":""}`);
+      setBattle(null);
+    } else {
+      const next={...battle,log:"¡La Poké Ball se movió... y se escapó!"};
+      setBattle(next); setTimeout(()=>enemyTurn(next,lead.hp,next.log),300);
+    }
+  };
+  const run = () => {setBattle(null);setMessage("Escapaste del combate. ¡A seguir explorando!");};
+  const reset = () => Alert.alert("Nueva partida","¿Borrar el progreso y empezar de nuevo?",[{text:"Cancelar",style:"cancel"},{text:"Borrar",style:"destructive",onPress:()=>{setSave(initial);setBattle(null);setMessage("Una nueva aventura comienza.");}}]);
+  const tileColor=(t:string)=>t==="#"?"#263b36":t==="g"?"#3b794d":"#9acb78";
+
+  return <SafeAreaView style={styles.safe}>
+    <StatusBar barStyle="light-content" backgroundColor="#101a23"/>
+    <View style={styles.top}><View><Text style={styles.logo}>POKÉPLAY <Text style={styles.fire}>IN FIRE</Text></Text><Text style={styles.sub}>REGIÓN DE KANTO · DEMO 0.1</Text></View><View style={styles.badge}><Text style={styles.badgeText}>RUTA 01</Text></View></View>
+    <View style={styles.hud}><Text style={styles.hudText}>🧢 ENTRENADOR</Text><Text style={styles.hudText}>🏅 {save.wins} victorias</Text><Text style={styles.hudText}>💰 {250+save.wins*35}₽</Text></View>
+    {battle ? <View style={styles.battle}>
+      <View style={styles.battleSky}><Text style={styles.encounter}>¡ENCUENTRO SALVAJE!</Text><Text style={styles.wildSprite}>{battle.wild.emoji}</Text><Text style={styles.creatureName}>{battle.wild.name} <Text style={styles.level}>Nv. {battle.wild.level}</Text></Text><View style={styles.hpTrack}><View style={[styles.hpFill,{width:`${100*battle.wild.hp/battle.wild.maxHp}%`,backgroundColor:"#79d66c"}]}/></View><Text style={styles.hpLabel}>PS {battle.wild.hp}/{battle.wild.maxHp}</Text></View>
+      <View style={styles.playerPanel}><Text style={styles.playerSprite}>{lead?.emoji??"⭐"}</Text><View style={{flex:1}}><Text style={styles.creatureName}>{lead?.name} <Text style={styles.level}>Nv. {lead?.level}</Text></Text><View style={styles.hpTrack}><View style={[styles.hpFill,{width:`${100*(lead?.hp??0)/(lead?.maxHp??1)}%`,backgroundColor:"#73d46b"}]}/></View><Text style={styles.hpLabel}>PS {lead?.hp}/{lead?.maxHp}</Text></View></View>
+      <View style={styles.dialog}><Text style={styles.dialogText}>{battle.log}</Text></View>
+      <View style={styles.actions}><Action label="⚔ ATACAR" onPress={attack} primary/><Action label={`🧪 POCIÓN (${save.potions})`} onPress={potion} disabled={save.potions<1||lead.hp===lead.maxHp}/><Action label={`🔴 CAPTURAR (${save.balls})`} onPress={capture} disabled={save.balls<1}/><Action label="↗ HUIR" onPress={run}/></View>
+    </View> : <View style={styles.world}>
+      <View style={styles.mapFrame}><View style={styles.mapHeader}><Text style={styles.mapTitle}>🌲 RUTA BRASA</Text><Text style={styles.mapHint}>Explora la hierba alta</Text></View>
+        <View style={{alignItems:"center",paddingVertical:8}}>
+          {MAP.map((row,y)=><View key={y} style={{flexDirection:"row"}}>{row.split("").map((t,x)=><View key={x} style={[styles.tile,{width:cell,height:cell,backgroundColor:tileColor(t)}]}>{save.x===x&&save.y===y?<View style={styles.hero}><Text style={{fontSize:cell*.66}}>🧢</Text></View>:t==="#"?<Text style={{fontSize:cell*.65}}>🌳</Text>:t==="g"?<Text style={{fontSize:cell*.62}}>🌿</Text>:x===6&&y===1?<Text style={{fontSize:cell*.65}}>🏠</Text>:null}</View>)}</View>)}
+        </View>
+        <View style={styles.mapLegend}><Text style={styles.legendText}>🧢 Vos</Text><Text style={styles.legendText}>🌿 Hierba salvaje</Text><Text style={styles.legendText}>🏠 Pueblo</Text></View>
+      </View>
+      <View style={styles.controls}><View style={styles.dpad}><View/><Pad label="▲" onPress={()=>move(0,-1)}/><View/><Pad label="◀" onPress={()=>move(-1,0)}/><Pad label="●" onPress={()=>move(0,0)} muted/><Pad label="▶" onPress={()=>move(1,0)}/><View/><Pad label="▼" onPress={()=>move(0,1)}/><View/></View><View style={styles.controlText}><Text style={styles.controlTitle}>CONTROLES</Text><Text style={styles.controlHint}>Usá las flechas para caminar y encontrar Pokémon en la hierba.</Text><Text style={styles.message}>{message}</Text></View></View>
+    </View>}
+    <View style={styles.bottomNav}>{(["MAP","TEAM","DEX","BAG"] as const).map((v)=><Pressable key={v} onPress={()=>setTab(v)} style={[styles.navItem,tab===v&&styles.navActive]}><Text style={[styles.navText,tab===v&&styles.navTextActive]}>{v==="MAP"?"🗺":v==="TEAM"?"👥":v==="DEX"?"📕":"🎒"} {v==="MAP"?"MAPA":v==="TEAM"?"EQUIPO":v==="DEX"?"POKÉDEX":"MOCHILA"}</Text></Pressable>)}</View>
+    {tab!=="MAP"&&!battle&&<View style={styles.overlay}><View style={styles.sheet}><View style={styles.sheetHead}><Text style={styles.sheetTitle}>{tab==="TEAM"?"TU EQUIPO":tab==="DEX"?"POKÉDEX":"MOCHILA"}</Text><Pressable onPress={()=>setTab("MAP")}><Text style={styles.close}>✕</Text></Pressable></View>
+      <ScrollView style={{maxHeight:260}}>{tab==="TEAM"?save.party.map((c,i)=><View key={c.id+"-"+i} style={styles.listRow}><Text style={styles.listEmoji}>{c.emoji}</Text><View style={{flex:1}}><Text style={styles.listName}>{c.name} · Nv. {c.level}</Text><Text style={styles.listSub}>{c.type} · PS {c.hp}/{c.maxHp} · {c.xp} EXP</Text></View></View>):tab==="DEX"?SPECIES.map(c=><View key={c.id} style={styles.listRow}><Text style={styles.listEmoji}>{save.seen.includes(c.id)?c.emoji:"❔"}</Text><View style={{flex:1}}><Text style={styles.listName}>{save.seen.includes(c.id)?c.name:"Pokémon desconocido"}</Text><Text style={styles.listSub}>N.º {String(c.id).padStart(3,"0")} · {save.caught.includes(c.id)?"CAPTURADO":save.seen.includes(c.id)?"VISTO":"NO REGISTRADO"}</Text></View></View>):<><View style={styles.listRow}><Text style={styles.listEmoji}>🧪</Text><View style={{flex:1}}><Text style={styles.listName}>Pociones × {save.potions}</Text><Text style={styles.listSub}>Recuperan 18 PS durante un combate.</Text></View></View><View style={styles.listRow}><Text style={styles.listEmoji}>🔴</Text><View style={{flex:1}}><Text style={styles.listName}>Poké Balls × {save.balls}</Text><Text style={styles.listSub}>Captura Pokémon salvajes debilitados.</Text></View></View><Pressable style={styles.reset} onPress={reset}><Text style={styles.resetText}>REINICIAR PARTIDA</Text></Pressable></>}</ScrollView>
+    </View></View>}
+    <Text style={styles.footer}>{loaded?"GUARDADO AUTOMÁTICO ACTIVADO":"CARGANDO PARTIDA…"} · FAN GAME NO OFICIAL</Text>
+  </SafeAreaView>;
+}
+
+function Pad({label,onPress,muted=false}:{label:string;onPress:()=>void;muted?:boolean}){return <Pressable onPress={onPress} style={({pressed})=>[styles.pad,{opacity:pressed?.55:1,backgroundColor:muted?"#263640":"#365064"}]}><Text style={styles.padText}>{label}</Text></Pressable>}
+function Action({label,onPress,primary=false,disabled=false}:{label:string;onPress:()=>void;primary?:boolean;disabled?:boolean}){return <Pressable disabled={disabled} onPress={onPress} style={[styles.action,{backgroundColor:primary?"#e56d3e":"#263b4b",opacity:disabled?.4:1}]}><Text style={styles.actionText}>{label}</Text></Pressable>}
+
+const styles=StyleSheet.create({
+ safe:{flex:1,backgroundColor:"#101a23",paddingHorizontal:14,paddingTop:8},
+ top:{flexDirection:"row",justifyContent:"space-between",alignItems:"center",paddingVertical:10},
+ logo:{fontSize:23,fontWeight:"900",color:"#f5f2e8",letterSpacing:1.5},fire:{color:"#f17a48"},sub:{fontSize:9,color:"#91a5b2",letterSpacing:2,marginTop:2},
+ badge:{backgroundColor:"#263b4b",borderColor:"#496276",borderWidth:1,borderRadius:7,paddingHorizontal:10,paddingVertical:7},badgeText:{color:"#d8e4e7",fontWeight:"800",fontSize:10},
+ hud:{flexDirection:"row",justifyContent:"space-between",backgroundColor:"#1a2a36",padding:10,borderRadius:9,marginBottom:10},hudText:{fontSize:10,color:"#c8d8d9",fontWeight:"800"},
+ world:{flex:1},mapFrame:{backgroundColor:"#1c2c36",borderWidth:2,borderColor:"#405767",borderRadius:12,overflow:"hidden"},
+ mapHeader:{flexDirection:"row",justifyContent:"space-between",paddingHorizontal:12,paddingTop:10},mapTitle:{color:"#f2f4e9",fontWeight:"900",fontSize:13},mapHint:{color:"#a8c4b1",fontSize:10},
+ tile:{alignItems:"center",justifyContent:"center",borderWidth:.35,borderColor:"#6d9a68"},hero:{width:"100%",height:"100%",alignItems:"center",justifyContent:"center",backgroundColor:"#e3c15c",borderRadius:5},
+ mapLegend:{flexDirection:"row",justifyContent:"space-around",paddingVertical:8,backgroundColor:"#17252e"},legendText:{fontSize:9,color:"#c8d7cc"},
+ controls:{flexDirection:"row",alignItems:"center",justifyContent:"space-around",paddingVertical:12},dpad:{width:150,flexDirection:"row",flexWrap:"wrap",justifyContent:"center",alignItems:"center",gap:3},pad:{width:45,height:42,borderRadius:8,alignItems:"center",justifyContent:"center",borderWidth:1,borderColor:"#5d7789"},padText:{fontSize:20,color:"#f4f3e9",fontWeight:"900"},
+ controlText:{flex:1,paddingLeft:12},controlTitle:{color:"#f1a06b",fontSize:11,fontWeight:"900",letterSpacing:1},controlHint:{color:"#b4c4c9",fontSize:10,lineHeight:15,marginTop:5},message:{color:"#e8dfc7",fontSize:10,lineHeight:15,marginTop:7},
+ bottomNav:{flexDirection:"row",backgroundColor:"#1a2a36",borderRadius:10,padding:4,marginTop:4},navItem:{flex:1,alignItems:"center",paddingVertical:10,borderRadius:7},navActive:{backgroundColor:"#344e60"},navText:{color:"#8299a5",fontSize:9,fontWeight:"900"},navTextActive:{color:"#fff"},
+ footer:{textAlign:"center",fontSize:8,color:"#607785",paddingVertical:8,letterSpacing:1},
+ battle:{flex:1,backgroundColor:"#1b2c38",borderRadius:12,borderWidth:2,borderColor:"#405767",padding:12},battleSky:{backgroundColor:"#b7d8bd",borderRadius:8,padding:12,alignItems:"center",minHeight:210,justifyContent:"center"},encounter:{color:"#315143",fontSize:10,fontWeight:"900",letterSpacing:2},wildSprite:{fontSize:80,marginVertical:8},creatureName:{fontSize:16,fontWeight:"900",color:"#1b2b35"},level:{fontSize:11,color:"#617581"},hpTrack:{height:8,backgroundColor:"#61716c",borderRadius:8,overflow:"hidden",marginTop:7},hpFill:{height:"100%",borderRadius:8},hpLabel:{fontSize:9,color:"#334c45",alignSelf:"flex-end",marginTop:3},
+ playerPanel:{flexDirection:"row",alignItems:"center",gap:12,padding:12,backgroundColor:"#d8e3d5",borderRadius:8,marginTop:10},playerSprite:{fontSize:45},dialog:{padding:12,backgroundColor:"#10202a",borderRadius:8,marginTop:10,minHeight:56,justifyContent:"center"},dialogText:{color:"#f3f2e8",fontWeight:"700",fontSize:13,lineHeight:18},actions:{flexDirection:"row",flexWrap:"wrap",gap:8,marginTop:12},action:{width:"48%",minHeight:48,borderRadius:8,justifyContent:"center",alignItems:"center",borderWidth:1,borderColor:"#4d6675"},actionText:{fontSize:10,fontWeight:"900",color:"#fff",textAlign:"center"},
+ overlay:{position:"absolute",top:115,bottom:30,left:0,right:0,backgroundColor:"rgba(5,12,18,.86)",justifyContent:"center",padding:12},sheet:{backgroundColor:"#1b2c38",borderColor:"#536c7a",borderWidth:1,borderRadius:12,padding:14},sheetHead:{flexDirection:"row",justifyContent:"space-between",alignItems:"center",marginBottom:10},sheetTitle:{color:"#f3eee1",fontSize:15,fontWeight:"900",letterSpacing:1},close:{color:"#f17a48",fontSize:20,fontWeight:"900"},listRow:{flexDirection:"row",alignItems:"center",paddingVertical:10,borderBottomWidth:1,borderBottomColor:"#334957",gap:10},listEmoji:{fontSize:30,width:42,textAlign:"center"},listName:{color:"#f3eee1",fontWeight:"900",fontSize:13},listSub:{color:"#a3b7c0",fontSize:10,marginTop:3},reset:{backgroundColor:"#9b443b",padding:12,borderRadius:8,alignItems:"center",marginTop:14},resetText:{color:"#fff",fontWeight:"900",fontSize:11}
+});
